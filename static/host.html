@@ -155,18 +155,15 @@
 
 		// Detect theme changes made inside the tldraw app (its own dark-mode menu)
 		// and persist them so they survive reloads. The app doesn't call back to the
-		// host on theme change, so we infer it from the iframe's effective background.
+		// host on theme change, so we read the theme class tldraw puts on its container.
+		// note: don't infer from background colour; a transparent bg reads as rgba(0,0,0,0) = "dark".
 		function detectIframeTheme() {
 			try {
-				const doc = iframe.contentDocument
-				if (!doc) return null
-				const el = doc.documentElement
-				const bg = getComputedStyle(el).backgroundColor || getComputedStyle(doc.body).backgroundColor
-				const m = bg.match(/\d+(?:\.\d+)?/g)
-				if (!m) return null
-				const [r, g, b] = m.map(Number)
-				const luminance = (0.299 * r + 0.587 * g + 0.114 * b)
-				return luminance < 128 ? 'dark' : 'light'
+				const container = iframe.contentDocument?.querySelector('.tl-container')
+				if (!container) return null
+				if (container.classList.contains('tl-theme__dark')) return 'dark'
+				if (container.classList.contains('tl-theme__light')) return 'light'
+				return null
 			} catch { return null }
 		}
 
@@ -186,6 +183,10 @@
 			if (config.canvasDir) {
 				folderEl.textContent = '📁 ' + config.canvasDir
 				folderEl.title = config.canvasDir + (config.cwd ? '\ncwd: ' + config.cwd : '')
+			}
+			if (!lastCanvasId && config.currentCanvasId) {
+				lastCanvasId = config.currentCanvasId
+				needsRestore = true
 			}
 			setStatus('Connecting to MCP…')
 			const client = new McpHttpClient(config.endpoint)
@@ -336,9 +337,13 @@
 								'if (currentIds.length) editor.deleteShapes(currentIds)\n' +
 								'const nonArrows = snapshotShapes.filter(s => (s._type ?? s.type) !== \'arrow\')\n' +
 								'const arrows = snapshotShapes.filter(s => (s._type ?? s.type) === \'arrow\')\n' +
-								'for (const s of nonArrows) editor.createShape(s)\n' +
-								'for (const s of arrows) editor.createShape(s)\n' +
-								'return { restored: snapshotShapes.length }'
+								// note: one bad shape (e.g. a group, which comes back as _type "unknown") must not abort the rest
+								'let restored = 0, skipped = 0\n' +
+								'for (const s of [...nonArrows, ...arrows]) {\n' +
+								'  if ((s._type ?? s.type) === \'unknown\') { skipped++; continue }\n' +
+								'  try { editor.createShape(s); restored++ } catch { skipped++ }\n' +
+								'}\n' +
+								'return { restored, skipped }'
 							const restoreArgs = { code: restoreCode, canvasId: lastCanvasId }
 							const restorePromise = client.request('tools/call', { name: 'exec', arguments: restoreArgs })
 							await delay(200)

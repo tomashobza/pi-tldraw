@@ -1,8 +1,10 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
+import { getCurrentCanvasId } from '../store/project-store'
 
 interface CanvasExecRequest {
 	id: string
@@ -58,6 +60,7 @@ export function createCanvasHost(
 	let server: Server | null = null
 	let url: string | null = null
 	let port: number | null = null
+	let mdns: ChildProcess | null = null
 	let lastPollAt = 0
 	const logs: string[] = []
 	const queue: CanvasExecRequest[] = []
@@ -70,16 +73,25 @@ export function createCanvasHost(
 			void handleRequest(req, res)
 		})
 
-		await new Promise<void>((resolve, reject) => {
-			server!.once('error', reject)
-			server!.listen(0, '127.0.0.1', () => resolve())
+		// A fixed port keeps the origin stable, so the browser's saved theme survives sessions.
+		const preferredPort = Number(process.env.PI_TLDRAW_PORT) || DEFAULT_PORT
+		port = await listen(server, preferredPort).catch((error) => {
+			if (error?.code !== 'EADDRINUSE') throw error
+			return listen(server!, 0)
 		})
-
-		const address = server.address()
-		if (!address || typeof address === 'string') throw new Error('Could not determine canvas host port')
-		port = address.port
-		url = `http://127.0.0.1:${port}/`
+		const host = await resolveHostName(port)
+		url = `http://${host}:${port}/`
+		appendLog(`listening on ${url}`)
 		return { url, port }
+	}
+
+	/** Pretty hostname for the canvas: tldraw.local via mDNS on macOS, else tldraw.localhost. */
+	async function resolveHostName(listenPort: number): Promise<string> {
+		if (process.env.PI_TLDRAW_HOST) return process.env.PI_TLDRAW_HOST
+		// note: *.localhost always resolves to loopback in browsers, no setup needed
+		if (process.platform !== 'darwin') return 'tldraw.localhost'
+		if (!mdns) mdns = await registerMdnsHost('tldraw.local', listenPort)
+		return mdns ? 'tldraw.local' : 'tldraw.localhost'
 	}
 
 	async function open(signal?: AbortSignal) {
@@ -143,6 +155,8 @@ export function createCanvasHost(
 			pending.delete(id)
 		}
 		queue.splice(0)
+		mdns?.kill()
+		mdns = null
 		if (!server) return
 		await new Promise<void>((resolve) => server!.close(() => resolve()))
 		server = null
@@ -173,7 +187,11 @@ export function createCanvasHost(
 			const body = await readFile(path, 'utf8')
 			return send(res, 200, body, 'application/javascript; charset=utf-8')
 		},
-		config: (_req, res) => sendJson(res, { endpoint, resourceUri, cwd, canvasDir }),
+		config: async (_req, res) => {
+			// Lets a fresh tab (new session, no sessionStorage) reopen the project's current canvas.
+			const currentCanvasId = cwd ? await getCurrentCanvasId(cwd).catch(() => undefined) : undefined
+			return sendJson(res, { endpoint, resourceUri, cwd, canvasDir, currentCanvasId })
+		},
 		status: (_req, res) => sendJson(res, getStatus()),
 		log: async (req, res) => {
 			const body = (await readJson(req)) as { level?: string; message?: string }
@@ -268,6 +286,54 @@ export function createCanvasHost(
 
 
 	return { ensureStarted, open, execOnCanvas, close, getStatus }
+}
+
+const DEFAULT_PORT = 4747
+
+function listen(server: Server, listenPort: number): Promise<number> {
+	return new Promise((resolve, reject) => {
+		const onError = (error: Error) => reject(error)
+		server.once('error', onError)
+		server.listen(listenPort, '127.0.0.1', () => {
+			server.off('error', onError)
+			const address = server.address()
+			if (!address || typeof address === 'string') return reject(new Error('Could not determine canvas host port'))
+			resolve(address.port)
+		})
+	})
+}
+
+/**
+ * Registers `name` -> 127.0.0.1 with macOS mDNSResponder (no sudo). The record lives as long as the
+ * returned dns-sd process. Resolves null if dns-sd is missing or the name isn't active within 3 s.
+ */
+function registerMdnsHost(name: string, listenPort: number): Promise<ChildProcess | null> {
+	return new Promise((resolve) => {
+		let child: ChildProcess
+		try {
+			child = spawn('dns-sd', ['-P', 'pi-tldraw', '_http._tcp', 'local', String(listenPort), name, '127.0.0.1'], {
+				stdio: ['ignore', 'pipe', 'ignore'],
+			})
+		} catch {
+			return resolve(null)
+		}
+		const timer = setTimeout(() => {
+			child.kill()
+			resolve(null)
+		}, 3000)
+		child.once('error', () => {
+			clearTimeout(timer)
+			resolve(null)
+		})
+		child.stdout?.on('data', (chunk: Buffer) => {
+			if (!chunk.toString().includes(`record ${name}: Name now registered`)) return
+			clearTimeout(timer)
+			resolve(child)
+		})
+		// Don't keep pi alive just for the mDNS record, but don't leave dns-sd orphaned either.
+		child.unref()
+		process.once('exit', () => child.kill())
+	})
 }
 
 function sendJson(res: ServerResponse, value: unknown, status = 200) {
