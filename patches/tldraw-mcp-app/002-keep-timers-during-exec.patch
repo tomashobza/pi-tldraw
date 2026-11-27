@@ -1,0 +1,31 @@
+diff --git a/apps/mcp-app/src/widget/exec-helpers.ts b/apps/mcp-app/src/widget/exec-helpers.ts
+index 563e7f7..5b277f4 100644
+--- a/apps/mcp-app/src/widget/exec-helpers.ts
++++ b/apps/mcp-app/src/widget/exec-helpers.ts
+@@ -198,15 +198,14 @@ export async function executeCode(
+ 
+ 	const originalFetch = window.fetch
+ 	const originalXHR = window.XMLHttpRequest
+-	const originalSetInterval = window.setInterval
+ 	const originalSetTimeout = window.setTimeout
+ 
+ 	try {
+-		// Disable fetch, XMLHttpRequest, and timers while the exec code runs
++		// Disable fetch and XMLHttpRequest while the exec code runs.
++		// note: timers stay on; the exec awaits, so tldraw's own pointer/debounce handlers run meanwhile
++		// and crash with "setTimeout is not a function" if timers are removed. The race below bounds runtime.
+ 		;(window as any).fetch = undefined
+ 		;(window as any).XMLHttpRequest = undefined
+-		;(window as any).setInterval = undefined
+-		;(window as any).setTimeout = undefined
+ 
+ 		const runExec = await loadExecModule(code)
+ 		const result = await Promise.race([
+@@ -226,7 +225,5 @@ export async function executeCode(
+ 	} finally {
+ 		window.fetch = originalFetch
+ 		window.XMLHttpRequest = originalXHR
+-		window.setInterval = originalSetInterval
+-		window.setTimeout = originalSetTimeout
+ 	}
+ }

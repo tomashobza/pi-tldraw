@@ -3,7 +3,8 @@
   "commit": "4b0cfc539e074217e1e248461afa596fc7d02040",
   "appPath": "apps/mcp-app",
   "patches": [
-    "patches/tldraw-mcp-app/001-pi-runtime.patch"
+    "patches/tldraw-mcp-app/001-pi-runtime.patch",
+    "patches/tldraw-mcp-app/002-keep-timers-during-exec.patch"
   ],
   "build": [
     {
@@ -31,6 +32,7 @@
   ],
   "notes": [
     "The bundled mcp-app/ keeps the existing runtime contract: cd mcp-app && yarn dev.",
-    "The patch preserves Pi autosave of assets/bindings and iframe fullscreen sizing fixes."
+    "The patch preserves Pi autosave of assets/bindings and iframe fullscreen sizing fixes.",
+    "002 was applied by hand to src/ and the minified dist/mcp-app.html (no tldraw monorepo rebuild)."
   ]
 }

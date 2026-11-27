@@ -10,6 +10,10 @@
       {
         "path": "patches/tldraw-mcp-app/001-pi-runtime.patch",
         "sha256": "6bb0b7b7e9a2b9379bfe13800e4407c346b307e3e241d3c4ffe2f1876d1af894"
+      },
+      {
+        "path": "patches/tldraw-mcp-app/002-keep-timers-during-exec.patch",
+        "sha256": "2d4c18fc03f931e15b23ca889af66f684c6a0d4df0487b87bb91059877346454"
       }
     ],
     "build": [
@@ -25,7 +29,7 @@
     "sourceGitCommit": "4b0cfc539e074217e1e248461afa596fc7d02040"
   },
   "dist": {
-    "mcp-app.html": "24af4cfaef84460f172dec501803960bf161f2faeab9c5eff8c6b0b3ace83c67",
+    "mcp-app.html": "36b9a7432d08ec3ef5fb749169821af4122681fa2ed82b074fdb3a8d8b1cdc2e",
     "editor-api.json": "7298c0069c700f4b5db94a31ab3fbf742a64dc97442cf93f63616ab029153620",
     "method-map.json": "e060b2860d245d07bddd9f2ad41398dd733328eba48234058854ac03f1bb828e"
   }
